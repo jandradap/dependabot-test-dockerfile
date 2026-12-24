@@ -112,15 +112,15 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Smoke test container
+      - name: Smoke test container (simulando UID arbitrario de OpenShift)
         run: |
           set -euo pipefail
-          docker run -d --rm --name smoke-test -p 127.0.0.1:8000:8000 local/dependabot-test-app:ci
+          docker run -d --rm --user 1000650000:0 --name smoke-test -p 127.0.0.1:8080:8080 local/dependabot-test-app:ci
           trap 'docker rm -f smoke-test >/dev/null 2>&1 || true' EXIT
 
           echo "Esperando a que /health responda..."
           for i in $(seq 1 15); do
-            if curl -fsS http://127.0.0.1:8000/health; then
+            if curl -fsS http://127.0.0.1:8080/health; then
               echo ""
               break
             fi
@@ -133,11 +133,11 @@ jobs:
           done
 
           echo "Verificando GET / y /api/v1/items..."
-          curl -fsS http://127.0.0.1:8000/ | python3 -c "import json, sys; d = json.load(sys.stdin); assert d['status'] == 'running', d"
-          curl -fsS http://127.0.0.1:8000/api/v1/items | python3 -c "import json, sys; d = json.load(sys.stdin); assert d['count'] == 3, d"
+          curl -fsS http://127.0.0.1:8080/ | python3 -c "import json, sys; d = json.load(sys.stdin); assert d['status'] == 'running', d"
+          curl -fsS http://127.0.0.1:8080/api/v1/items | python3 -c "import json, sys; d = json.load(sys.stdin); assert d['count'] == 3, d"
 
           echo "Verificando POST /api/v1/echo..."
-          curl -fsS -X POST http://127.0.0.1:8000/api/v1/echo \
+          curl -fsS -X POST http://127.0.0.1:8080/api/v1/echo \
             -H "Content-Type: application/json" \
             -d '{"message":"ci-smoke-test"}' | python3 -c "import json, sys; d = json.load(sys.stdin); assert d['echo'] == 'ci-smoke-test', d"
 

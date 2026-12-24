@@ -1,29 +1,27 @@
 # syntax=docker/dockerfile:1.7
 
 # ==============================================================================
-# Stage 1: Builder — crea el entorno virtual e instala dependencias
-# Nota: se usa una versión fijada (3.12.8-slim) para reproducibilidad y para
-# que Dependabot pueda detectar y proponer actualizaciones de imagen base.
+# Stage 1: Builder — crea un virtualenv limpio e instala dependencias
+# Imagen Red Hat UBI9 Python 3.12 preparada para OpenShift (ya corre como UID 1001)
 # ==============================================================================
-FROM python:3.12.8-slim AS builder
+FROM registry.access.redhat.com/ubi9/python-312:9.9-1798008879 AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    VIRTUAL_ENV=/opt/venv
+    VIRTUAL_ENV=/opt/app-root/src/.venv
 
-WORKDIR /build
+WORKDIR /opt/app-root/src
 
 RUN python -m venv "${VIRTUAL_ENV}"
-ENV PATH="${VIRTUAL_ENV}/bin:${PATH}"
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY --chown=1001:0 requirements.txt .
+RUN "${VIRTUAL_ENV}/bin/pip" install --no-cache-dir -r requirements.txt
 
 # ==============================================================================
-# Stage 2: Runtime — imagen mínima, sin privilegios y lista para producción
+# Stage 2: Runtime — compatible con OpenShift (UID arbitrario + GID 0, sin root)
 # ==============================================================================
-FROM python:3.12.8-slim AS runtime
+FROM registry.access.redhat.com/ubi9/python-312:9.9-1798008879 AS runtime
 
 ARG APP_VERSION=1.0.0
 
@@ -34,28 +32,28 @@ LABEL org.opencontainers.image.title="dependabot-test-app" \
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    VIRTUAL_ENV=/opt/venv \
-    PATH="/opt/venv/bin:${PATH}" \
+    VIRTUAL_ENV=/opt/app-root/src/.venv \
+    PATH="/opt/app-root/src/.venv/bin:${PATH}" \
     APP_NAME="dependabot-test-app" \
     APP_VERSION="${APP_VERSION}" \
     APP_ENV="production" \
-    PORT="8000"
+    PORT="8080"
 
-# Crear usuario y grupo sin privilegios (UID/GID fijos)
-RUN groupadd --gid 10001 appgroup \
-    && useradd --uid 10001 --gid appgroup --shell /usr/sbin/nologin --no-create-home appuser
+WORKDIR /opt/app-root/src
 
-WORKDIR /app
+# Copiar únicamente el virtualenv y el código con propietario 1001 y grupo 0 (OpenShift)
+COPY --from=builder --chown=1001:0 /opt/app-root/src/.venv /opt/app-root/src/.venv
+COPY --chown=1001:0 app ./app
 
-# Copiar únicamente el virtualenv y el código de la aplicación
-COPY --from=builder --chown=appuser:appgroup /opt/venv /opt/venv
-COPY --chown=appuser:appgroup app ./app
+# Asegurar permisos de grupo iguales al propietario (g=u) para UIDs arbitrarios en OpenShift
+RUN chmod -R g=u /opt/app-root/src
 
-USER appuser
+# UID numérico explícito requerido por OpenShift (restricted-v2 SCC / runAsNonRoot)
+USER 1001
 
-EXPOSE 8000
+EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"]
 
-CMD ["gunicorn", "--bind", "0.0.0.0:8000", "--workers", "2", "--threads", "4", "--timeout", "30", "--access-logfile", "-", "--error-logfile", "-", "app.main:app"]
+CMD ["/opt/app-root/src/.venv/bin/gunicorn", "--bind", "0.0.0.0:8080", "--workers", "2", "--threads", "4", "--timeout", "30", "--access-logfile", "-", "--error-logfile", "-", "app.main:app"]

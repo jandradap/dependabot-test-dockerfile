@@ -72,6 +72,6 @@ python -m app.main
 
 ```bash
 docker build -t dependabot-test-app:local .
-docker run --rm -p 8000:8000 dependabot-test-app:local
-curl http://127.0.0.1:8000/health
+docker run --rm -p 8080:8080 dependabot-test-app:local
+curl http://127.0.0.1:8080/health
 ```

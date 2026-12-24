@@ -104,6 +104,6 @@ app = create_app()
 
 if __name__ == "__main__":
     host = os.getenv("FLASK_HOST", "127.0.0.1")
-    port = int(os.getenv("PORT", "8000"))
+    port = int(os.getenv("PORT", "8080"))
     logger.info("Iniciando servidor de desarrollo en http://%s:%s", host, port)
     app.run(host=host, port=port, debug=False)
