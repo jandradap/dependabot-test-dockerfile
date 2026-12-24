@@ -5,7 +5,7 @@
 # Nota: se usa una versión fijada (3.12.8-slim) para reproducibilidad y para
 # que Dependabot pueda detectar y proponer actualizaciones de imagen base.
 # ==============================================================================
-FROM python:3.12.8-slim AS builder
+FROM python:3.15.2-slim AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -23,7 +23,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 # ==============================================================================
 # Stage 2: Runtime — imagen mínima, sin privilegios y lista para producción
 # ==============================================================================
-FROM python:3.12.8-slim AS runtime
+FROM python:3.15.2-slim AS runtime
 
 ARG APP_VERSION=1.0.0
 
