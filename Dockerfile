@@ -5,7 +5,7 @@
 # Nota: se usa una versión fijada (3.12.8-slim) para reproducibilidad y para
 # que Dependabot pueda detectar y proponer actualizaciones de imagen base.
 # ==============================================================================
-FROM python:3.12.8-slim AS builder
+FROM registry.redhat.io/ubi9/python-312@sha256:808aa8b97c56ff055beafc58f3bb37557ec422f97dcb78740434c04586d829a7 AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -23,7 +23,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 # ==============================================================================
 # Stage 2: Runtime — imagen mínima, sin privilegios y lista para producción
 # ==============================================================================
-FROM python:3.12.8-slim AS runtime
+FROM registry.redhat.io/ubi9/python-312@sha256:808aa8b97c56ff055beafc58f3bb37557ec422f97dcb78740434c04586d829a7 AS runtime
 
 ARG APP_VERSION=1.0.0
 
