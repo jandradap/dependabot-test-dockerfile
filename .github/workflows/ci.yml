@@ -1,0 +1,192 @@
+name: CI/CD Python & Docker
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+# Principio de mínimo privilegio por defecto
+permissions:
+  contents: read
+
+# Cancela ejecuciones previas obsoletas en PRs, pero nunca en main
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  PYTHON_VERSION: "3.12"
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  python-quality-and-tests:
+    name: "Python: Lint, SAST & Tests"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: "pip"
+          cache-dependency-path: "requirements*.txt"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Lint code with Ruff
+        run: ruff check .
+
+      - name: Check formatting with Ruff
+        run: ruff format --check .
+
+      - name: Run static security analysis (Bandit)
+        run: bandit -c pyproject.toml -r app
+
+      - name: Run unit tests with coverage
+        run: pytest --cov=app --cov-report=term-missing --cov-report=xml
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage.xml
+          retention-days: 7
+
+  docker-lint:
+    name: "Docker: Hadolint"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Lint Dockerfile with Hadolint
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: Dockerfile
+          failure-threshold: warning
+
+  docker-build-test-scan:
+    name: "Docker: Build, Smoke Test, Scan & Publish"
+    runs-on: ubuntu-latest
+    needs: [python-quality-and-tests, docker-lint]
+    permissions:
+      contents: read
+      packages: write
+      security-events: write
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Extract Docker metadata (tags & OCI labels)
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build local Docker image for testing & scanning
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          push: false
+          tags: local/dependabot-test-app:ci
+          build-args: |
+            APP_VERSION=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test container
+        run: |
+          set -euo pipefail
+          docker run -d --rm --name smoke-test -p 127.0.0.1:8000:8000 local/dependabot-test-app:ci
+          trap 'docker rm -f smoke-test >/dev/null 2>&1 || true' EXIT
+
+          echo "Esperando a que /health responda..."
+          for i in $(seq 1 15); do
+            if curl -fsS http://127.0.0.1:8000/health; then
+              echo ""
+              break
+            fi
+            if [ "$i" -eq 15 ]; then
+              echo "Error: el contenedor no superó el healthcheck."
+              docker logs smoke-test
+              exit 1
+            fi
+            sleep 1
+          done
+
+          echo "Verificando GET / y /api/v1/items..."
+          curl -fsS http://127.0.0.1:8000/ | python3 -c "import json, sys; d = json.load(sys.stdin); assert d['status'] == 'running', d"
+          curl -fsS http://127.0.0.1:8000/api/v1/items | python3 -c "import json, sys; d = json.load(sys.stdin); assert d['count'] == 3, d"
+
+          echo "Verificando POST /api/v1/echo..."
+          curl -fsS -X POST http://127.0.0.1:8000/api/v1/echo \
+            -H "Content-Type: application/json" \
+            -d '{"message":"ci-smoke-test"}' | python3 -c "import json, sys; d = json.load(sys.stdin); assert d['echo'] == 'ci-smoke-test', d"
+
+      - name: Scan image vulnerabilities with Trivy (table summary)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: local/dependabot-test-app:ci
+          format: "table"
+          exit-code: "0"
+          ignore-unfixed: true
+          vuln-type: "os,library"
+          severity: "CRITICAL,HIGH"
+
+      - name: Scan image vulnerabilities with Trivy (SARIF)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: local/dependabot-test-app:ci
+          format: "sarif"
+          output: "trivy-results.sarif"
+          exit-code: "0"
+          ignore-unfixed: true
+          vuln-type: "os,library"
+          severity: "CRITICAL,HIGH"
+
+      - name: Upload Trivy scan results to GitHub Security
+        uses: github/codeql-action/upload-sarif@v4
+        continue-on-error: true
+        with:
+          sarif_file: "trivy-results.sarif"
+          category: "trivy-container"
+
+      - name: Log in to GitHub Container Registry (GHCR)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push image to GHCR with SBOM & Provenance
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            APP_VERSION=${{ github.sha }}
+          cache-from: type=gha
+          sbom: true
+          provenance: mode=max

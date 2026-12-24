@@ -1,0 +1,31 @@
+# Control de versiones y CI/CD
+.git
+.github
+.gitignore
+
+# Entornos y cachés de Python
+.venv
+venv
+env
+__pycache__
+*.py[cod]
+*$py.class
+.pytest_cache
+.ruff_cache
+.coverage
+coverage.xml
+htmlcov
+
+# Pruebas, documentación y archivos de desarrollo
+tests
+requirements-dev.txt
+pyproject.toml
+README.md
+*.md
+
+# Secretos y entorno local
+.env
+.env.*
+.vscode
+.idea
+.DS_Store
