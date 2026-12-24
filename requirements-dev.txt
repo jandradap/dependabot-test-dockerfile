@@ -1,5 +1,5 @@
 # Dependencias de desarrollo, testing, linting y análisis estático
-bandit==1.7.10
+bandit==1.9.4
 pytest==8.3.3
 pytest-cov==6.0.0
-ruff==0.8.0
+ruff==0.17.8
